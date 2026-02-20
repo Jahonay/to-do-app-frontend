@@ -8,10 +8,6 @@ const WP_API_URL = 'http://localhost:10024/wp-json/wp/v2';
 const WP_CUSTOM_ENDPOINT = 'http://localhost:10024/wp-json/tasks/v1';
 
 
-
-console.log(getCurrentUser());
-var user = getCurrentUser();
-
 const TodoApp = () => {
   const [tasks, setTasks] = useState([]);
   const [newTask, setNewTask] = useState({
@@ -25,31 +21,129 @@ const TodoApp = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState(null);
 
-
-
-
-
-  // Fetch tasks from WordPress on mount
+  // Check authentication on mount
   useEffect(() => {
-    fetchTasks();
+    checkAuthentication();
   }, []);
+
+  // Fetch tasks when authenticated
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchTasks();
+    }
+  }, [isAuthenticated]);
+
+  const checkAuthentication = async () => {
+    try {
+      // Try to fetch tasks to check if user is authenticated
+      const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks`, {
+        method: 'GET',
+        credentials: 'include', // Important for WordPress cookies
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        setIsAuthenticated(true);
+      } else {
+        setIsAuthenticated(false);
+        setLoading(false);
+      }
+    } catch (err) {
+      console.error('Auth check failed:', err);
+      setIsAuthenticated(false);
+      setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginError(null);
+
+    try {
+      // Create Application Password authentication header
+      const credentials = btoa(`${username}:${password}`);
+
+      console.log('Attempting login...'); // Debug log
+      console.log('Username:', username); // Debug log
+      console.log('API Endpoint:', `${WP_CUSTOM_ENDPOINT}/tasks`); // Debug log
+
+      const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Basic ${credentials}`,
+        },
+      });
+
+      console.log('Response status:', response.status); // Debug log
+      console.log('Response headers:', Object.fromEntries(response.headers.entries())); // Debug log
+
+      if (response.ok) {
+        // Store credentials for subsequent requests
+        localStorage.setItem('wp_auth', credentials);
+        setIsAuthenticated(true);
+        setUsername('');
+        setPassword('');
+      } else {
+        // Get more detailed error info
+        const errorText = await response.text();
+        console.error('Login failed:', response.status, errorText); // Debug log
+
+        if (response.status === 401) {
+          setLoginError('Invalid username or application password. Please check your credentials.');
+        } else if (response.status === 403) {
+          setLoginError('Access forbidden. Please check your WordPress permissions.');
+        } else {
+          setLoginError(`Login failed (${response.status}). Check browser console for details.`);
+        }
+      }
+    } catch (err) {
+      console.error('Login error:', err);
+      setLoginError(`Connection error: ${err.message}. Check your API URL and CORS settings.`);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('wp_auth');
+    setIsAuthenticated(false);
+    setTasks([]);
+  };
 
   const fetchTasks = async () => {
     try {
       setLoading(true);
       setError(null);
 
+      const credentials = localStorage.getItem('wp_auth');
+      const headers = {
+        'Content-Type': 'application/json',
+      };
+
+      if (credentials) {
+        headers['Authorization'] = `Basic ${credentials}`;
+      }
+
       // WordPress REST API call to custom endpoint
-      // You'll need to create a custom post type "task" or custom endpoint in WordPress
       const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks`, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        credentials: 'include',
+        headers: headers,
       });
 
       if (!response.ok) {
+        if (response.status === 401) {
+          setIsAuthenticated(false);
+          localStorage.removeItem('wp_auth');
+          throw new Error('Authentication required');
+        }
         throw new Error('Failed to fetch tasks');
       }
 
@@ -59,24 +153,26 @@ const TodoApp = () => {
       console.error('Error fetching tasks:', err);
       setError(err.message);
       // Fallback to demo data if API fails
-      setTasks([
-        {
-          id: 1,
-          text: 'Connect to WordPress API',
-          description: 'Set up REST API endpoints and test connection',
-          due_date: '2026-02-20',
-          category: 'development',
-          completed: false
-        },
-        {
-          id: 2,
-          text: 'Complete project documentation',
-          description: 'Write comprehensive README and API docs',
-          due_date: '2026-02-18',
-          category: 'documentation',
-          completed: true
-        },
-      ]);
+      if (err.message !== 'Authentication required') {
+        setTasks([
+          {
+            id: 1,
+            text: 'Connect to WordPress API',
+            description: 'Set up REST API endpoints and test connection',
+            due_date: '2026-02-20',
+            category: 'development',
+            completed: false
+          },
+          {
+            id: 2,
+            text: 'Complete project documentation',
+            description: 'Write comprehensive README and API docs',
+            due_date: '2026-02-18',
+            category: 'documentation',
+            completed: true
+          },
+        ]);
+      }
     } finally {
       setLoading(false);
     }
@@ -95,18 +191,28 @@ const TodoApp = () => {
     };
 
     try {
+      const credentials = localStorage.getItem('wp_auth');
+      const headers = {
+        'Content-Type': 'application/json',
+      };
+
+      if (credentials) {
+        headers['Authorization'] = `Basic ${credentials}`;
+      }
+
       // POST to WordPress API
       const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // Add authentication headers if needed
-          // 'Authorization': `Bearer ${yourAuthToken}`,
-        },
+        credentials: 'include',
+        headers: headers,
         body: JSON.stringify(taskData),
       });
 
       if (!response.ok) {
+        if (response.status === 401) {
+          setIsAuthenticated(false);
+          localStorage.removeItem('wp_auth');
+        }
         throw new Error('Failed to create task');
       }
 
@@ -129,16 +235,28 @@ const TodoApp = () => {
     const updatedTask = { ...task, completed: !task.completed };
 
     try {
+      const credentials = localStorage.getItem('wp_auth');
+      const headers = {
+        'Content-Type': 'application/json',
+      };
+
+      if (credentials) {
+        headers['Authorization'] = `Basic ${credentials}`;
+      }
+
       // PUT/PATCH to WordPress API
       const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks/${id}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        credentials: 'include',
+        headers: headers,
         body: JSON.stringify(updatedTask),
       });
 
       if (!response.ok) {
+        if (response.status === 401) {
+          setIsAuthenticated(false);
+          localStorage.removeItem('wp_auth');
+        }
         throw new Error('Failed to update task');
       }
 
@@ -152,15 +270,27 @@ const TodoApp = () => {
 
   const deleteTask = async (id) => {
     try {
+      const credentials = localStorage.getItem('wp_auth');
+      const headers = {
+        'Content-Type': 'application/json',
+      };
+
+      if (credentials) {
+        headers['Authorization'] = `Basic ${credentials}`;
+      }
+
       // DELETE from WordPress API
       const response = await fetch(`${WP_CUSTOM_ENDPOINT}/tasks/${id}`, {
         method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        credentials: 'include',
+        headers: headers,
       });
 
       if (!response.ok) {
+        if (response.status === 401) {
+          setIsAuthenticated(false);
+          localStorage.removeItem('wp_auth');
+        }
         throw new Error('Failed to delete task');
       }
 
@@ -237,226 +367,287 @@ const TodoApp = () => {
       <div className="bg-blob bg-blob-2" />
 
       <div className="todo-container">
-        {/* Header */}
-        <div className="todo-header">
-          <h1 className="todo-title">
-            TASKS
-          </h1>
-          <div className="todo-stats">
-            <span>TOTAL: <strong className="stat-total">{stats.total}</strong></span>
-            <span>ACTIVE: <strong className="stat-active">{stats.active}</strong></span>
-            <span>DONE: <strong className="stat-completed">{stats.completed}</strong></span>
-            {stats.overdue > 0 && (
-              <span>OVERDUE: <strong className="stat-overdue">{stats.overdue}</strong></span>
-            )}
-          </div>
-        </div>
+        {/* Login Form */}
+        {!isAuthenticated ? (
+          <div className="login-container">
+            <h1 className="todo-title">TASKS</h1>
+            <div className="login-form">
+              <h2 className="login-title">Sign In</h2>
+              <p className="login-description">
+                Enter your WordPress username and Application Password
+              </p>
 
-        {/* Filter buttons */}
-        <div className="filter-container">
-          {['all', 'active', 'completed'].map(f => (
-            <button
-              key={f}
-              className={`filter-btn ${filter === f ? 'active' : ''}`}
-              onClick={() => setFilter(f)}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
+              {loginError && (
+                <div className="error-message">
+                  {loginError}
+                </div>
+              )}
 
-        {/* Category filter */}
-        <div className="category-filter-container">
-          {categories.map(cat => (
-            <button
-              key={cat}
-              className={`category-btn ${categoryFilter === cat ? 'active' : ''}`}
-              onClick={() => setCategoryFilter(cat)}
-              style={{
-                '--category-color': getCategoryColor(cat)
-              }}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-
-        {/* Add task button/form */}
-        {!showAddForm ? (
-          <button
-            onClick={() => setShowAddForm(true)}
-            className="btn-hover add-task-btn"
-          >
-            <Plus size={24} />
-            Add New Task
-          </button>
-        ) : (
-          <div className="add-task-form">
-            <h3 className="form-title">
-              New Task
-            </h3>
-
-            {/* Task title */}
-            <input
-              type="text"
-              value={newTask.text}
-              onChange={(e) => setNewTask({ ...newTask, text: e.target.value })}
-              placeholder="Task title *"
-              className="form-input"
-            />
-
-            {/* Description */}
-            <textarea
-              value={newTask.description}
-              onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
-              placeholder="Description (optional)"
-              rows="3"
-              className="form-textarea"
-            />
-
-            <div className="form-row">
-              {/* Due date */}
-              <div className="form-field">
-                <label className="form-label">
-                  Due Date
-                </label>
+              <form onSubmit={handleLogin}>
                 <input
-                  type="date"
-                  value={newTask.due_date}
-                  onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value })}
-                  className="form-input-date"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Username"
+                  className="form-input"
+                  required
                 />
-              </div>
 
-              {/* Category */}
-              <div className="form-field">
-                <label className="form-label">
-                  Category
-                </label>
-                <select
-                  value={newTask.category}
-                  onChange={(e) => setNewTask({ ...newTask, category: e.target.value })}
-                  className="form-select"
-                >
-                  <option value="general">General</option>
-                  <option value="work">Work</option>
-                  <option value="personal">Personal</option>
-                  <option value="development">Development</option>
-                  <option value="documentation">Documentation</option>
-                </select>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Application Password"
+                  className="form-input"
+                  required
+                />
+
+                <button type="submit" className="btn-hover login-btn">
+                  Sign In
+                </button>
+              </form>
+
+              <div className="login-help">
+                <strong>Need an Application Password?</strong>
+                <p>Go to WordPress → Users → Profile → Application Passwords to create one.</p>
               </div>
             </div>
-
-            {/* Action buttons */}
-            <div className="form-actions">
-              <button
-                onClick={addTask}
-                disabled={!newTask.text.trim()}
-                className={`btn-hover form-submit ${!newTask.text.trim() ? 'disabled' : ''}`}
-              >
-                <Plus size={18} />
-                Add Task
-              </button>
-
-              <button
-                onClick={() => {
-                  setShowAddForm(false);
-                  setNewTask({ text: '', description: '', due_date: '', category: 'general' });
-                }}
-                className="form-cancel"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Error message */}
-        {error && (
-          <div className="error-message">
-            ⚠️ API Error: {error} (Using demo mode)
-          </div>
-        )}
-
-        {/* Loading state */}
-        {loading ? (
-          <div className="loading-state">
-            <div className="loading-spinner" />
-            Loading tasks...
           </div>
         ) : (
-          /* Task list */
-          <div className="task-list">
-            {filteredTasks.length === 0 ? (
-              <div className="empty-state">
-                {filter === 'completed' && 'No completed tasks yet'}
-                {filter === 'active' && 'No active tasks'}
-                {filter === 'all' && 'No tasks yet. Add one above!'}
+          <>
+            {/* Header */}
+            <div className="todo-header">
+              <div className="header-top">
+                <h1 className="todo-title">
+                  TASKS
+                </h1>
+                <button onClick={handleLogout} className="logout-btn">
+                  Logout
+                </button>
               </div>
-            ) : (
-              filteredTasks.map((task, index) => (
-                <div
-                  key={task.id}
-                  className={`task-item ${task.completed ? 'completed' : ''} ${isOverdue(task.due_date) && !task.completed ? 'overdue' : ''}`}
+              <div className="todo-stats">
+                <span>TOTAL: <strong className="stat-total">{stats.total}</strong></span>
+                <span>ACTIVE: <strong className="stat-active">{stats.active}</strong></span>
+                <span>DONE: <strong className="stat-completed">{stats.completed}</strong></span>
+                {stats.overdue > 0 && (
+                  <span>OVERDUE: <strong className="stat-overdue">{stats.overdue}</strong></span>
+                )}
+              </div>
+            </div>
+
+            {/* Filter buttons */}
+            <div className="filter-container">
+              {['all', 'active', 'completed'].map(f => (
+                <button
+                  key={f}
+                  className={`filter-btn ${filter === f ? 'active' : ''}`}
+                  onClick={() => setFilter(f)}
                 >
-                  <div className="task-content">
-                    <button
-                      onClick={() => toggleTask(task.id)}
-                      className={`task-checkbox ${task.completed ? 'checked' : ''}`}
+                  {f}
+                </button>
+              ))}
+            </div>
+
+            {/* Category filter */}
+            <div className="category-filter-container">
+              {categories.map(cat => (
+                <button
+                  key={cat}
+                  className={`category-btn ${categoryFilter === cat ? 'active' : ''}`}
+                  onClick={() => setCategoryFilter(cat)}
+                  style={{
+                    '--category-color': getCategoryColor(cat)
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Add task button/form */}
+            {!showAddForm ? (
+              <button
+                onClick={() => setShowAddForm(true)}
+                className="btn-hover add-task-btn"
+              >
+                <Plus size={24} />
+                Add New Task
+              </button>
+            ) : (
+              <div className="add-task-form">
+                <h3 className="form-title">
+                  New Task
+                </h3>
+
+                {/* Task title */}
+                <input
+                  type="text"
+                  value={newTask.text}
+                  onChange={(e) => setNewTask({ ...newTask, text: e.target.value })}
+                  placeholder="Task title *"
+                  className="form-input"
+                />
+
+                {/* Description */}
+                <textarea
+                  value={newTask.description}
+                  onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
+                  placeholder="Description (optional)"
+                  rows="3"
+                  className="form-textarea"
+                />
+
+                <div className="form-row">
+                  {/* Due date */}
+                  <div className="form-field">
+                    <label className="form-label">
+                      Due Date
+                    </label>
+                    <input
+                      type="date"
+                      value={newTask.due_date}
+                      onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value })}
+                      className="form-input-date"
+                    />
+                  </div>
+
+                  {/* Category */}
+                  <div className="form-field">
+                    <label className="form-label">
+                      Category
+                    </label>
+                    <select
+                      value={newTask.category}
+                      onChange={(e) => setNewTask({ ...newTask, category: e.target.value })}
+                      className="form-select"
                     >
-                      {task.completed ? <Check size={16} /> : <Circle size={14} />}
-                    </button>
-
-                    <div className="task-details">
-                      <div className="task-header">
-                        <span className={`task-text ${task.completed ? 'completed' : ''}`}>
-                          {task.text}
-                        </span>
-
-                        {/* Category badge */}
-                        <span
-                          className="task-badge category-badge"
-                          style={{
-                            '--badge-color': getCategoryColor(task.category)
-                          }}
-                        >
-                          {task.category}
-                        </span>
-
-                        {/* Due date badge */}
-                        {task.due_date && (
-                          <span
-                            className={`task-badge date-badge ${isOverdue(task.due_date) && !task.completed ? 'overdue' : ''}`}
-                          >
-                            {isOverdue(task.due_date) && !task.completed ? '⚠️ ' : '📅 '}
-                            {formatDate(task.due_date)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Description */}
-                      {task.description && (
-                        <p className={`task-description ${task.completed ? 'completed' : ''}`}>
-                          {task.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={() => deleteTask(task.id)}
-                      className="task-delete-btn"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                      <option value="general">General</option>
+                      <option value="work">Work</option>
+                      <option value="personal">Personal</option>
+                      <option value="development">Development</option>
+                      <option value="documentation">Documentation</option>
+                    </select>
                   </div>
                 </div>
-              ))
+
+                {/* Action buttons */}
+                <div className="form-actions">
+                  <button
+                    onClick={addTask}
+                    disabled={!newTask.text.trim()}
+                    className={`btn-hover form-submit ${!newTask.text.trim() ? 'disabled' : ''}`}
+                  >
+                    <Plus size={18} />
+                    Add Task
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowAddForm(false);
+                      setNewTask({ text: '', description: '', due_date: '', category: 'general' });
+                    }}
+                    className="form-cancel"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             )}
-          </div>
+
+            {/* Error message */}
+            {error && (
+              <div className="error-message">
+                ⚠️ API Error: {error} (Using demo mode)
+              </div>
+            )}
+
+            {/* Loading state */}
+            {loading ? (
+              <div className="loading-state">
+                <div className="loading-spinner" />
+                Loading tasks...
+              </div>
+            ) : (
+              /* Task list */
+              <div className="task-list">
+                {filteredTasks.length === 0 ? (
+                  <div className="empty-state">
+                    {filter === 'completed' && 'No completed tasks yet'}
+                    {filter === 'active' && 'No active tasks'}
+                    {filter === 'all' && 'No tasks yet. Add one above!'}
+                  </div>
+                ) : (
+                  filteredTasks.map((task, index) => (
+                    <div
+                      key={task.id}
+                      className={`task-item ${task.completed ? 'completed' : ''} ${isOverdue(task.due_date) && !task.completed ? 'overdue' : ''}`}
+                    >
+                      <div className="task-content">
+                        <button
+                          onClick={() => toggleTask(task.id)}
+                          className={`task-checkbox ${task.completed ? 'checked' : ''}`}
+                        >
+                          {task.completed ? <Check size={16} /> : <Circle size={14} />}
+                        </button>
+
+                        <div className="task-details">
+                          <div className="task-header">
+                            <span className={`task-text ${task.completed ? 'completed' : ''}`}>
+                              {task.text}
+                            </span>
+
+                            {/* Category badge */}
+                            <span
+                              className="task-badge category-badge"
+                              style={{
+                                '--badge-color': getCategoryColor(task.category)
+                              }}
+                            >
+                              {task.category}
+                            </span>
+
+                            {/* Due date badge */}
+                            {task.due_date && (
+                              <span
+                                className={`task-badge date-badge ${isOverdue(task.due_date) && !task.completed ? 'overdue' : ''}`}
+                              >
+                                {isOverdue(task.due_date) && !task.completed ? '⚠️ ' : '📅 '}
+                                {formatDate(task.due_date)}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Description */}
+                          {task.description && (
+                            <p className={`task-description ${task.completed ? 'completed' : ''}`}>
+                              {task.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          onClick={() => deleteTask(task.id)}
+                          className="task-delete-btn"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Footer info */}
+            <div className="footer-info">
+              <strong className="footer-title">
+                WordPress Integration Notes:
+              </strong>
+              Update the API URLs at the top of this component to match your WordPress installation.
+              You'll need to create a custom REST API endpoint in WordPress for the tasks.
+            </div>
+          </>
         )}
-
-
-
       </div>
     </div>
   );
